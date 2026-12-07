@@ -1,26 +1,31 @@
-name: Build Kivy APK
+name: Build Xiaomi Status APK
 
 on:
-  push:
-    branches: [ "main" ]
   workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout
+      - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Build APK
+      - name: Build debug APK with Buildozer
         uses: digreatbrian/buildozer-action@v2
         with:
           work-dir: .
-          buildozer-cmd: "buildozer android debug"
+          buildozer-cmd: buildozer android debug
 
-      - name: Upload APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: APK
+          name: Xiaomi-Status-debug-apk
           path: bin/*.apk
+          if-no-files-found: error
+          retention-days: 14
+          
