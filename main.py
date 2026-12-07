@@ -1,216 +1,178 @@
-# ========================== PART 1: Setup & Utilities ==========================
-import subprocess
-import sys
-import os
-import hashlib
-import random
-import time
-import linecache
-from datetime import datetime, timezone, timedelta
+"""Xiaomi account bootloader eligibility status viewer.
 
-# Install and import packages
-def install_package(package):
-    subprocess.check_call([sys.executable, "-m", "pip", "install", package])
-
-required_packages = ["requests", "ntplib", "pytz", "urllib3", "icmplib", "colorama"]
-for package in required_packages:
-    try:
-        __import__(package)
-    except ImportError:
-        print(f"Installing package {package}...")
-        install_package(package)
-
-import ntplib
-import pytz
-import urllib3
-import json
-from icmplib import ping
-from colorama import init, Fore, Style
-
-# Clear console
-os.system('cls' if os.name == 'nt' else 'clear')
-
-# ===================== Colors Setup =====================
-init(autoreset=True)
-col_g = Fore.GREEN
-col_gb = Style.BRIGHT + Fore.GREEN
-col_b = Fore.BLUE
-col_bb = Style.BRIGHT + Fore.BLUE
-col_y = Fore.YELLOW
-col_yb = Style.BRIGHT + Fore.YELLOW
-col_r = Fore.RED
-col_rb = Style.BRIGHT + Fore.RED
-
-# ===================== Main Banner ================================================================
-banner = f"""
-{col_gb}==============================================================
-{col_yb}
- __  ___                       _   ____        _       _ _    
- \ \/ (_) __ _  ___  _ __ ___ (_) / ___| _ __ | | ___ (_) |_  
-  \  /| |/ _` |/ _ \| '_ ` _ \| | \___ \| '_ \| |/ _ \| | __| 
-  /  \| | (_| | (_) | | | | | | |  ___) | |_) | | (_) | | |_  
- /_/\_\_|\__,_|\___/|_| |_| |_|_| |____/| .__/|_|\___/|_|\__| 
-                                        |_|                   
-
-{col_g}---------------------------------------------------------------
-{col_bb}                  █▓▒▒░░░ Sonu Bagga ░░░▒▒▓█
-{col_g}==============================================================={Fore.RESET}
+This Android app performs a single read-only status lookup when the user taps
+Check status. It does not submit unlock applications or automate requests.
 """
-print(banner)
 
-# ===================== Global Config =====================
-ntp_servers = [
-    "ntp0.ntp-servers.net", "ntp1.ntp-servers.net", "ntp2.ntp-servers.net",
-    "ntp3.ntp-servers.net", "ntp4.ntp-servers.net", "ntp5.ntp-servers.net",
-    "ntp6.ntp-servers.net"
-]
+import json
+import threading
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
-MI_SERVERS = ['161.117.96.161', '20.157.18.26']
+import requests
+from kivy.app import App
+from kivy.clock import Clock
+from kivy.core.window import Window
+from kivy.metrics import dp
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.button import Button
+from kivy.uix.label import Label
+from kivy.uix.textinput import TextInput
+from kivy.uix.widget import Widget
 
-# ===================== Token Input =====================
-token_number = int(input(col_g + "[Token line number]: " + Fore.RESET))
-os.system('cls' if os.name == 'nt' else 'clear')
-script_version = "ARU_FHL_v070425"
-print(col_yb + f"{script_version}_token_#{token_number}:")
-print(col_y + "Checking account status..." + Fore.RESET)
-token = linecache.getline("token.txt", token_number).strip()
-cookie_value = token
-feedtime = float(linecache.getline("timeshift.txt", token_number).strip())
-feed_time_shift = feedtime
-feed_time_shift_1 = feed_time_shift / 1000
+API_URL = "https://sgp-api.buy.mi.com/bbs/api/global/user/bl-switch/state"
 
-# ===================== Utility Functions =====================
-def generate_device_id():
-    random_data = f"{random.random()}-{time.time()}"
-    device_id = hashlib.sha1(random_data.encode('utf-8')).hexdigest().upper()
-    return device_id
+BG = (0.055, 0.071, 0.10, 1)
+CARD = (0.095, 0.12, 0.16, 1)
+ACCENT = (0.30, 0.72, 0.98, 1)
+TEXT = (0.92, 0.95, 0.98, 1)
+MUTED = (0.62, 0.68, 0.76, 1)
+GREEN = (0.30, 0.82, 0.57, 1)
+RED = (0.98, 0.39, 0.39, 1)
 
-def get_initial_beijing_time():
-    client = ntplib.NTPClient()
-    beijing_tz = pytz.timezone("Asia/Shanghai")
-    for server in ntp_servers:
-        try:
-            print(col_y + "\nFetching current time in Beijing..." + Fore.RESET)
-            response = client.request(server, version=3)
-            ntp_time = datetime.fromtimestamp(response.tx_time, timezone.utc)
-            beijing_time = ntp_time.astimezone(beijing_tz)
-            print(col_g + f"[Beijing time]: " + Fore.RESET + f"{beijing_time.strftime('%Y-%m-%d %H:%M:%S.%f')}")
-            return beijing_time
-        except Exception as e:
-            print(f"Error connecting to {server}: {e}")
-    print("Could not connect to any NTP server.")
-    return None
 
-def get_synchronized_beijing_time(start_beijing_time, start_timestamp):
-    elapsed = time.time() - start_timestamp
-    current_time = start_beijing_time + timedelta(seconds=elapsed)
-    return current_time
-def wait_until_target_time(start_beijing_time, start_timestamp):
-    next_day = start_beijing_time + timedelta(days=1)
-    print(col_y + "\nRequesting bootloader unlock..." + Fore.RESET)
-    print(col_g + "[Configured delay]: " + Fore.RESET + f"{feed_time_shift:.2f} ms.")
-    target_time = next_day.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(seconds=feed_time_shift_1)
-    print(col_g + "[Waiting until]: " + Fore.RESET + f"{target_time.strftime('%Y-%m-%d %H:%M:%S.%f')}")
-    print("Do not close this window...")
+class XiaomiStatusApp(App):
+    def build(self):
+        self.title = "Xiaomi Status"
+        Window.clearcolor = BG
+        Window.softinput_mode = "below_target"
 
-    while True:
-        current_time = get_synchronized_beijing_time(start_beijing_time, start_timestamp)
-        time_diff = target_time - current_time
-        if time_diff.total_seconds() > 1:
-            time.sleep(min(1.0, time_diff.total_seconds() - 1))
-        elif current_time >= target_time:
-            print(f"Target time reached: {current_time.strftime('%Y-%m-%d %H:%M:%S.%f')}. Starting requests...")
-            break
-        else:
-            time.sleep(0.0001)
+        root = BoxLayout(orientation="vertical", padding=dp(20), spacing=dp(12))
 
-class HTTP11Session:
-    def __init__(self):
-        self.http = urllib3.PoolManager(
-            maxsize=10,
-            retries=True,
-            timeout=urllib3.Timeout(connect=2.0, read=15.0),
-            headers={}
+        header = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(86), spacing=dp(4))
+        header.add_widget(Label(text="XIAOMI STATUS", color=TEXT, bold=True,
+                                font_size="25sp", halign="left", size_hint_y=None, height=dp(42)))
+        header.add_widget(Label(text="Account eligibility checker", color=MUTED,
+                                font_size="14sp", halign="left", size_hint_y=None, height=dp(25)))
+        root.add_widget(header)
+
+        time_card = self.card_box(height=dp(86))
+        time_card.add_widget(self.caption("BEIJING TIME (UTC+8)"))
+        self.time_label = Label(text="--:--:--", color=TEXT, font_size="25sp", bold=True,
+                                size_hint_y=None, height=dp(42), halign="left")
+        time_card.add_widget(self.time_label)
+        root.add_widget(time_card)
+        Clock.schedule_interval(self.update_clock, 1)
+        self.update_clock(0)
+
+        token_card = self.card_box(height=dp(132))
+        token_card.add_widget(self.caption("MI ACCOUNT SERVICE TOKEN"))
+        self.token_input = TextInput(
+            hint_text="Paste service token here", password=True, multiline=False,
+            size_hint_y=None, height=dp(48), padding=[dp(12), dp(12)],
+            background_color=(0.14, 0.17, 0.22, 1), foreground_color=TEXT,
+            hint_text_color=MUTED, cursor_color=ACCENT
         )
+        token_card.add_widget(self.token_input)
+        self.show_button = Button(text="Show token", size_hint_y=None, height=dp(34),
+                                  background_normal="", background_color=(0.17, 0.21, 0.28, 1),
+                                  color=TEXT, font_size="12sp")
+        self.show_button.bind(on_release=self.toggle_token)
+        token_card.add_widget(self.show_button)
+        root.add_widget(token_card)
 
-    def make_request(self, method, url, headers=None, body=None):
+        self.status_card = self.card_box(height=dp(148))
+        self.status_card.add_widget(self.caption("ACCOUNT STATUS"))
+        self.status_label = Label(text="Not checked yet", color=MUTED, font_size="18sp",
+                                  bold=True, halign="left", valign="middle")
+        self.status_label.bind(size=lambda inst, val: setattr(inst, "text_size", val))
+        self.status_card.add_widget(self.status_label)
+        self.detail_label = Label(text="Your token stays in memory and is not saved by this app.",
+                                  color=MUTED, font_size="12sp", halign="left", valign="top")
+        self.detail_label.bind(size=lambda inst, val: setattr(inst, "text_size", val))
+        self.status_card.add_widget(self.detail_label)
+        root.add_widget(self.status_card)
+
+        self.check_button = Button(text="CHECK STATUS", size_hint_y=None, height=dp(54),
+                                   background_normal="", background_color=ACCENT,
+                                   color=(0.03, 0.07, 0.11, 1), bold=True, font_size="16sp")
+        self.check_button.bind(on_release=self.start_check)
+        root.add_widget(self.check_button)
+
+        footer = Label(text="Read-only status check • No unlock request is submitted",
+                       color=MUTED, font_size="11sp", size_hint_y=None, height=dp(28))
+        root.add_widget(Widget())
+        root.add_widget(footer)
+        return root
+
+    def card_box(self, height):
+        box = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(8),
+                        size_hint_y=None, height=height)
+        # Kivy's simple background canvas keeps the UI self-contained.
+        from kivy.graphics import Color, RoundedRectangle
+        with box.canvas.before:
+            Color(*CARD)
+            box._bg = RoundedRectangle(pos=box.pos, size=box.size, radius=[dp(14)])
+        box.bind(pos=lambda inst, val: setattr(inst._bg, "pos", val),
+                 size=lambda inst, val: setattr(inst._bg, "size", val))
+        return box
+
+    def caption(self, text):
+        return Label(text=text, color=MUTED, font_size="11sp", bold=True,
+                     halign="left", size_hint_y=None, height=dp(20))
+
+    def update_clock(self, _dt):
+        now = datetime.now(ZoneInfo("Asia/Shanghai"))
+        self.time_label.text = now.strftime("%Y-%m-%d   %H:%M:%S")
+
+    def toggle_token(self, *_):
+        self.token_input.password = not self.token_input.password
+        self.show_button.text = "Hide token" if not self.token_input.password else "Show token"
+
+    def start_check(self, *_):
+        token = self.token_input.text.strip()
+        if not token:
+            self.set_result("TOKEN REQUIRED", "Paste your Xiaomi service token first.", RED)
+            return
+        self.check_button.disabled = True
+        self.check_button.text = "CHECKING..."
+        self.set_result("CHECKING", "Contacting Xiaomi account status service…", ACCENT)
+        threading.Thread(target=self.check_status, args=(token,), daemon=True).start()
+
+    def check_status(self, token):
         try:
-            request_headers = headers or {}
-            request_headers['Content-Type'] = 'application/json; charset=utf-8'
-            if method == 'POST':
-                if body is None:
-                    body = '{"is_retry":true}'.encode('utf-8')
-                request_headers['Content-Length'] = str(len(body))
-                request_headers['Accept-Encoding'] = 'gzip, deflate, br'
-                request_headers['User-Agent'] = 'okhttp/4.12.0'
-                request_headers['Connection'] = 'keep-alive'
-            response = self.http.request(method, url, headers=request_headers, body=body, preload_content=False)
-            return response
-        except Exception as e:
-            print(f"[Network error] {e}")
-            return None
+            headers = {
+                "Cookie": f"new_bbs_serviceToken={token};versionCode=500411;versionName=5.4.11;",
+                "Accept": "application/json",
+                "User-Agent": "XiaomiStatusViewer/1.0"
+            }
+            response = requests.get(API_URL, headers=headers, timeout=(8, 15))
+            response.raise_for_status()
+            payload = response.json()
+            data = payload.get("data") or {}
+            is_pass = data.get("is_pass")
+            button_state = data.get("button_state")
+            deadline = data.get("deadline_format") or "Not provided"
+            if is_pass == 4 and button_state == 1:
+                title = "ELIGIBLE TO APPLY"
+                message = f"Xiaomi reports that an application can be submitted.\nDeadline: {deadline}"
+                color = GREEN
+            else:
+                title = "NOT CURRENTLY ELIGIBLE"
+                message = f"Status code: {is_pass}  •  Button state: {button_state}\nDeadline: {deadline}"
+                color = RED
+            Clock.schedule_once(lambda _dt: self.finish_check(title, message, color), 0)
+        except requests.exceptions.Timeout:
+            Clock.schedule_once(lambda _dt: self.finish_check("REQUEST TIMED OUT", "Please check your connection and try again.", RED), 0)
+        except requests.exceptions.HTTPError as exc:
+            code = exc.response.status_code if exc.response is not None else "unknown"
+            Clock.schedule_once(lambda _dt: self.finish_check("SERVICE ERROR", f"HTTP {code}. Verify the token and try again.", RED), 0)
+        except (ValueError, json.JSONDecodeError):
+            Clock.schedule_once(lambda _dt: self.finish_check("INVALID RESPONSE", "The service returned data the app could not read.", RED), 0)
+        except Exception as exc:
+            safe_message = str(exc)[:140]
+            Clock.schedule_once(lambda _dt: self.finish_check("CONNECTION ERROR", safe_message, RED), 0)
 
-def check_unlock_status(session, cookie_value, device_id):
-    url = "https://sgp-api.buy.mi.com/bbs/api/global/user/bl-switch/state"
-    headers = {"Cookie": f"new_bbs_serviceToken={cookie_value};versionCode=500411;versionName=5.4.11;deviceId={device_id};"}
-    try:
-        response = session.make_request('GET', url, headers=headers)
-        if response is None:
-            print("[Error] Cannot fetch unlock status.")
-            return False
-        response_data = json.loads(response.data.decode('utf-8'))
-        response.release_conn()
-        data = response_data.get("data", {})
-        is_pass = data.get("is_pass")
-        button_state = data.get("button_state")
-        deadline_format = data.get("deadline_format", "")
+    def set_result(self, title, message, color):
+        self.status_label.text = title
+        self.status_label.color = color
+        self.detail_label.text = message
 
-        if is_pass == 4 and button_state == 1:
-            print(col_g + "[Account status]: " + Fore.RESET + "Request can be submitted.")
-            return True
-        else:
-            print(col_g + "[Account status]: " + Fore.RESET + f"Cannot submit request. Status: {is_pass}, Button: {button_state}")
-            return False
-    except Exception as e:
-        print(f"[Error checking status] {e}")
-        return False
+    def finish_check(self, title, message, color):
+        self.set_result(title, message, color)
+        self.check_button.disabled = False
+        self.check_button.text = "CHECK STATUS"
 
-def main():
-    device_id = generate_device_id()
-    session = HTTP11Session()
-
-    if not check_unlock_status(session, cookie_value, device_id):
-        input("Press Enter to exit...")
-        return
-
-    start_beijing_time = get_initial_beijing_time()
-    if start_beijing_time is None:
-        input("Press Enter to exit...")
-        return
-
-    start_timestamp = time.time()
-    wait_until_target_time(start_beijing_time, start_timestamp)
-
-    url = "https://sgp-api.buy.mi.com/bbs/api/global/apply/bl-auth"
-    headers = {"Cookie": f"new_bbs_serviceToken={cookie_value};versionCode=500411;versionName=5.4.11;deviceId={device_id};"}
-
-    try:
-        while True:
-            request_time = get_synchronized_beijing_time(start_beijing_time, start_timestamp)
-            print(col_g + "[Request]: " + Fore.RESET + f"Sending request at {request_time.strftime('%Y-%m-%d %H:%M:%S.%f')} (UTC+8)")
-            response = session.make_request('POST', url, headers=headers)
-            if response is None:
-                continue
-            response_data = response.data
-            response.release_conn()
-            try:
-                json_response = json.loads(response_data.decode('utf-8'))
-                print(col_g + "[Response]: " + Fore.RESET + f"{json_response}")
-            except:
-                print("[Error] Invalid JSON response.")
-    except KeyboardInterrupt:
-        print("\n[Exiting...]")
-        exit()
 
 if __name__ == "__main__":
-    main()
+    XiaomiStatusApp().run()
