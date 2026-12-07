@@ -1,4 +1,4 @@
-name: Build Xiaomi Status APK
+name: Build Xiaomi Sploit APK
 
 on:
   workflow_dispatch:
@@ -53,7 +53,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Xiaomi-Status-debug-apk
+          name: Xiaomi-Sploit-debug-apk
           path: bin/*.apk
           if-no-files-found: error
           retention-days: 14
